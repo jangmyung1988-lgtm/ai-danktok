@@ -286,7 +286,7 @@ const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMon
 async function tavily(q){
   const h={'content-type':'application/json'};
   if(K.tv)h.authorization='Bearer '+K.tv;else h['X-Tavily-Access-Mode']='keyless';
-  const r=await fetch('https://api.tavily.com/search',{method:'POST',headers:h,body:JSON.stringify({query:q,max_results:4,search_depth:'basic'})});
+  const r=await fetch('https://api.tavily.com/search',{method:'POST',headers:h,body:JSON.stringify({query:q,max_results:4,search_depth:'basic',topic:'general',country:'south korea',language:'ko'})});
   const j=await r.json().catch(()=>({}));
   if(!r.ok)throw new Error('Tavily '+r.status+' '+((j.detail&&(j.detail.error||j.detail))||j.error||''));
   return (j.results||[]).map(x=>({title:x.title||x.url,url:x.url,body:String(x.content||'').slice(0,500)}));
@@ -299,7 +299,7 @@ async function wiki(q){
 async function makeQueries(text){
   const ai=pick('gemini-lite');if(!ai)return [text.slice(0,120)];
   try{
-    const r=await callAI(ai,`오늘은 ${today()}이다. 아래 요청을 실제로 해내려면 어떤 최신 정보가 필요한지 생각해서, 웹 검색어 2개를 한 줄에 하나씩만 쓴다. 하나는 한국어, 하나는 영어. 번호, 따옴표, 다른 말은 쓰지 않는다.\n\n요청: ${text}`,false);
+    const r=await callAI(ai,`오늘은 ${today()}이다. 아래 요청을 실제로 해내려면 어떤 최신 정보가 필요한지 생각해서, 진님은 한국에 살고, 한국 기준 정보(원화 가격, 한국에서 쓸 수 있는 서비스)가 필요하다. 한국어 웹 검색어 2개를 한 줄에 하나씩만 쓴다. 가격이나 수익 정보가 필요하면 검색어에 \"원\" 또는 \"한국\"을 넣는다. 번호, 따옴표, 다른 말은 쓰지 않는다.\n\n요청: ${text}`,false);
     const qs=r.text.split('\n').map(x=>x.replace(/^[\s\d.\-•*"']+|["']+$/g,'').trim()).filter(x=>x.length>1).slice(0,2);
     return qs.length?qs:[text.slice(0,120)];
   }catch(e){return [text.slice(0,120)]}
@@ -335,7 +335,7 @@ function turnPrompt(p,stage){
 ${roster()}
 마지막에 "사회자"가 결론을 정리한다. 방장은 "진"님이고, 진님이 실제로 만들고 싶은 것:
 "${S.topic}"
-진님은 가능한 한 무료 도구와 서비스를 쓰고 싶어 한다.
+진님은 한국에 살고, 가능한 한 무료 도구와 서비스를 쓰고 싶어 한다. 모든 금액은 원화(원)로, 한국에서 쓸 수 있는 서비스 기준으로 말한다. 외국 자료의 금액은 원화로 대략 바꾸고 \"(약, 원래 ○○엔/달러)\"처럼 밝힌다.
 
 지금까지의 대화:
 ${transcript(capOf(p.ai))||'(아직 없음)'}
@@ -368,7 +368,7 @@ async function conclude(){
   const mw=pick(S.modai||'gemini');setBusy(true,`사회자${mw?' ('+AIS[mw].n+')':''}가 결론 정리 중…`);
   const prompt=`너는 그룹 채팅방 토론의 사회자다. 방장 진님이 실제로 만들고 싶은 것:
 "${S.topic}"
-진님은 가능한 한 무료 도구를 쓰고 싶어 한다.
+진님은 한국에 살고, 가능한 한 무료 도구를 쓰고 싶어 한다. 모든 금액은 원화(원)로, 한국에서 쓸 수 있는 서비스 기준으로 쓴다. 외국 자료의 금액은 원화로 대략 바꾸고 \"(약, 원래 ○○엔/달러)\"처럼 밝힌다.
 
 토론 참가자:
 ${roster()}
