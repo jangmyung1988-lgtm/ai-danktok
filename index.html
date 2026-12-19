@@ -132,21 +132,26 @@ form{border-top:1px solid var(--line);padding:12px clamp(12px,3vw,32px);display:
 {
 const COLORS=['#ff7a1a','#2b8fd6','#7a5af5','#1f9d74','#d6457a','#b8860b'];
 const AIS={
- gemini:{n:'Gemini',k:'gemini'},
+ gemini:{n:'Gemini Flash',k:'gemini'},
+ 'gemini-lite':{n:'Gemini Flash-Lite',k:'gemini',lite:true},
  'groq-oss':{n:'GPT-OSS 120B',k:'groq',m:'openai/gpt-oss-120b'},
+ 'groq-oss20':{n:'GPT-OSS 20B',k:'groq',m:'openai/gpt-oss-20b'},
  'groq-llama':{n:'Llama 3.3 70B',k:'groq',m:'llama-3.3-70b-versatile'},
  'or-free':{n:'OpenRouter 무료',k:'or',m:'openrouter/free'}
 };
+// 무료 한도에 맞춘 기본 배치 (2026-12 기준): 길게 읽고 쓰는 사회자는 토큰이 넉넉한 Gemini Flash,
+// Groq는 분당 토큰(8K)이 빠듯해서 모델마다 한 명씩, OpenRouter 무료는 하루 50회라 가장 짧은 역할.
+const CAP={gemini:14000,groq:3500,or:6000};
 const KN={gemini:'Gemini',groq:'Groq',or:'OpenRouter'};
 let K={};
 try{K=JSON.parse(localStorage.getItem('airoom_keys'))||{}}catch(e){}
 const saveK=()=>{try{localStorage.setItem('airoom_keys',JSON.stringify(K))}catch(e){}};
 const aiOpts=sel=>Object.entries(AIS).map(([id,a])=>`<option value="${id}"${id===sel?' selected':''}>${esc(a.n)}${K[a.k]?'':' (키 없음)'}</option>`).join('');
 const DEF=[
- {ai:'gemini',name:'아이디어',role:'대담하고 새로운 아이디어를 낸다. 가능성을 넓히고, 남들이 안 해본 방식을 제안한다.'},
+ {ai:'gemini-lite',name:'아이디어',role:'대담하고 새로운 아이디어를 낸다. 가능성을 넓히고, 남들이 안 해본 방식을 제안한다.'},
  {ai:'groq-oss',name:'비판가',role:'약점, 위험, 빈틈을 날카롭게 짚는다. 칭찬은 최소로 하고 반드시 근거를 댄다.'},
- {ai:'or-free',name:'실행가',role:'실제로 만드는 방법, 순서, 시간, 비용을 따진다. 무료 도구를 우선 추천한다.'},
- {ai:'groq-llama',name:'사용자 대변인',role:'진님 입장에서 정말 원하는 게 뭔지, 쓰기 쉬운지, 보는 사람이 좋아할지 판단한다.'}
+ {ai:'groq-oss20',name:'실행가',role:'실제로 만드는 방법, 순서, 시간, 비용을 따진다. 무료 도구를 우선 추천한다.'},
+ {ai:'or-free',name:'사용자 대변인',role:'진님 입장에서 정말 원하는 게 뭔지, 쓰기 쉬운지, 보는 사람이 좋아할지 짧게 판단한다.'}
 ];
 const OUT={
  free:'주제에 가장 맞는 실제 결과물 초안(문서, 계획, 대본, 코드 중 알맞은 것)',
@@ -158,7 +163,7 @@ let S,ctl=null,busy=false;
 const $=i=>document.getElementById(i);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=s=>esc(s).replace(/^#{1,4} (.+)\n?/gm,'<h3>$1</h3>').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
-const fresh=()=>({ps:DEF.map((p,i)=>({...p,id:'p'+i,c:COLORS[i],on:true})),msgs:[],topic:'',round:0,rounds:'2',out:'free',draft:''});
+const fresh=()=>({v:2,ps:DEF.map((p,i)=>({...p,id:'p'+i,c:COLORS[i],on:true})),msgs:[],topic:'',round:0,rounds:'2',out:'free',draft:''});
 
 function save(){try{localStorage.setItem('airoom_multi',JSON.stringify(S))}catch(e){}}
 function load(){try{return JSON.parse(localStorage.getItem('airoom_multi'))}catch(e){return null}}
@@ -211,9 +216,9 @@ function setBusy(b,t){
   for(const id of['start','more','fin'])$(id).disabled=b||(id!=='start'&&!S.topic);
   $('stop').hidden=!b;
 }
-function transcript(){
+function transcript(max=14000){
   let t=S.msgs.filter(m=>m.who!=='sys'&&m.text).map(m=>`[${avatar(m).n}${m.tag?' · '+m.tag:''}] ${m.text}`).join('\n\n');
-  if(t.length>14000)t='…(앞부분 생략)…\n'+t.slice(-14000);
+  if(t.length>max)t='…(앞부분 생략)…\n'+t.slice(-max);
   return t;
 }
 function roster(){return S.ps.filter(p=>p.on).map(p=>`- ${p.name}: ${p.role}`).join('\n')}
@@ -230,27 +235,33 @@ function herr(prov,status,j){
 async function callAI(ai,prompt,ws,signal){
   const A=AIS[ai];
   if(A.k==='gemini'){
-    const go=body=>fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(K.gm||'gemini-2.5-flash')}:generateContent`,
+    const model=(A.lite&&K.gml)||K.gm||'gemini-2.5-flash';
+    const go=body=>fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {method:'POST',signal,headers:{'content-type':'application/json','x-goog-api-key':K.gemini},body:JSON.stringify(body)});
     const body={contents:[{role:'user',parts:[{text:prompt}]}]};
-    if(ws)body.tools=[{google_search:{}}];
+    if(ws&&!K.noGround)body.tools=[{google_search:{}}];
     let r=await go(body);
-    if(!r.ok&&ws&&(r.status===400||r.status===429)){delete body.tools;r=await go(body)}
+    if(!r.ok&&body.tools&&r.status!==401){K.noGround=true;saveK();wsNote();delete body.tools;r=await go(body)}
     const j=await r.json().catch(()=>({}));
     if(!r.ok)throw herr('gemini',r.status,j);
     const c=j.candidates&&j.candidates[0];
     const text=((c&&c.content&&c.content.parts)||[]).map(p=>p.text||'').join('').trim();
     const src=((c&&c.groundingMetadata&&c.groundingMetadata.groundingChunks)||[]).map(g=>g.web).filter(Boolean).map(w=>({url:w.uri,title:w.title}));
-    return {text,src,model:K.gm||'gemini-2.5-flash'};
+    return {text,src,model};
   }
   const url=A.k==='groq'?'https://api.groq.com/openai/v1/chat/completions':'https://openrouter.ai/api/v1/chat/completions';
-  const r=await fetch(url,{method:'POST',signal,headers:{'content-type':'application/json',authorization:'Bearer '+K[A.k]},
-    body:JSON.stringify({model:A.m,messages:[{role:'user',content:prompt}]})});
+  const go=m=>fetch(url,{method:'POST',signal,headers:{'content-type':'application/json',authorization:'Bearer '+K[A.k]},
+    body:JSON.stringify({model:m,messages:[{role:'user',content:prompt}]})});
+  let m=A.m,r=await go(m);
+  // 분당 한도에 걸리면 잠깐 기다렸다가 한 번만 다시
+  if(r.status===429){const ra=+r.headers.get('retry-after')||0;if(ra>0&&ra<=30){await wait(ra*1000+300);r=await go(m)}}
+  // 무료에서 빠진 모델이면 GPT-OSS 120B로 대신
+  if(A.k==='groq'&&m!=='openai/gpt-oss-120b'&&(r.status===404||r.status===400||r.status===403)){m='openai/gpt-oss-120b';r=await go(m)}
   const j=await r.json().catch(()=>({}));
   if(!r.ok||j.error)throw herr(A.k,r.status,j);
   let text=(j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'';
   text=text.replace(/<think>[\s\S]*?<\/think>/g,'').trim();
-  return {text,src:[],model:j.model||A.m};
+  return {text,src:[],model:j.model||m};
 }
 async function speak(who,tag,prompt,opts={}){
   const ai=pick(opts.ai);
@@ -269,6 +280,8 @@ async function speak(who,tag,prompt,opts={}){
     throw e;
   }finally{save();renderLog()}
 }
+const capOf=ai=>{const a=pick(ai);return a?CAP[AIS[a].k]:14000};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function turnPrompt(p,stage){
   return `너는 그룹 채팅방(단톡방)에서 토론하는 AI 참가자 "${p.name}"이다.
 너의 역할: ${p.role}
@@ -280,7 +293,7 @@ ${roster()}
 진님은 가능한 한 무료 도구와 서비스를 쓰고 싶어 한다.
 
 지금까지의 대화:
-${transcript()||'(아직 없음)'}
+${transcript(capOf(p.ai))||'(아직 없음)'}
 
 이번 차례에 할 일: ${stage}
 
@@ -315,7 +328,7 @@ async function conclude(){
 ${roster()}
 
 토론 전체:
-${transcript()}
+${transcript(capOf(S.modai||'gemini'))}
 
 진님은 토론 과정을 읽지 않고 이 결론만 본다. 한눈에 볼 수 있게 아주 짧게, 한국어 존댓말로 쓴다. 각 항목은 한 줄, 군더더기와 인사말 없이. 아래 제목(앞에 "## ")과 순서를 그대로 쓴다.
 ## 결론
@@ -389,6 +402,9 @@ async function checkKeys(){
     t('gemini',async()=>{
       const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':K.gemini}});
       const j=await r.json();if(!r.ok)throw new Error(j.error&&j.error.message||r.status);
+      const all=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/',''));
+      const ver=n=>parseFloat(n.split('-')[1])||0;
+      K.gml=all.filter(n=>/^gemini-[\d.]+-flash-lite$/.test(n)).sort((a,b)=>ver(b)-ver(a))[0]||'';saveK();
       if(!K.gm){
         const ms=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace('models/',''));
         const fl=ms.filter(n=>/^gemini-[\d.]+-flash$/.test(n)).sort((a,b)=>parseFloat(b.split('-')[1])-parseFloat(a.split('-')[1]));
@@ -402,8 +418,11 @@ async function checkKeys(){
 }
 function syncBtn(){$('start').textContent=S.topic?'의견 보내기':'토론 시작';$('msg').placeholder=S.topic?'토론 중에 끼어들어 의견을 보내면, 참가자들이 그걸 반영해 한 라운드 더 이야기합니다.':'진님이 원하는 것을 적어 주세요. 예: 유튜브 쇼츠로 우리 동네 맛집 소개 영상을 만들고 싶어'}
 
+function wsNote(){if(K.noGround)$('wsrow').lastChild.textContent=' Gemini 웹 검색 (무료 키에서는 안 돼서 꺼짐)'}
 function start(d){
   S=(d&&d.ps)?d:(load()||fresh());
+  if((S.v||1)<2){const D={'아이디어':'gemini-lite','비판가':'groq-oss','실행가':'groq-oss20','사용자 대변인':'or-free'};for(const p of S.ps)if(D[p.name])p.ai=D[p.name];S.modai='gemini';S.v=2}
+  wsNote();
   $('rounds').value=S.rounds||'2';$('ws').checked=S.ws!==false;$('out').value=S.out||'free';$('msg').value=S.draft||'';
   renderP();renderLog();bind();syncBtn();setBusy(false,'');
   window.claude?.hot?.snapshot?.(()=>S);
